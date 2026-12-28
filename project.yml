@@ -1,0 +1,31 @@
+# XcodeGen spec: `xcodegen generate` creates QuizIOS.xcodeproj.
+# Used by the cloud-build workflow; also works on any Mac with Xcode.
+name: QuizIOS
+options:
+  bundleIdPrefix: com.farzad
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  QuizIOS:
+    type: application
+    platform: iOS
+    sources: [QuizIOS, Shared]
+    info:
+      path: QuizIOS/Info.plist
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.farzad.quizios
+      TARGETED_DEVICE_FAMILY: "1"
+      SWIFT_VERSION: "5.9"
+    dependencies:
+      - target: BroadcastExtension
+        embed: true
+  BroadcastExtension:
+    type: app-extension
+    platform: iOS
+    sources: [BroadcastExtension, Shared]
+    info:
+      path: BroadcastExtension/Info.plist
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.farzad.quizios.broadcast
+      TARGETED_DEVICE_FAMILY: "1"
+      SWIFT_VERSION: "5.9"

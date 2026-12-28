@@ -1,0 +1,28 @@
+# Cloud build without a Mac: produces an UNSIGNED .ipa.
+# AltStore/Sideloadly re-sign it with Farzad's Apple ID at install time.
+name: Build Quiz iOS (unsigned IPA)
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned
+        run: |
+          xcodebuild -project QuizIOS.xcodeproj -scheme QuizIOS \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/QuizIOS.app Payload/
+          zip -r QuizIOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuizIOS-unsigned-ipa
+          path: QuizIOS-unsigned.ipa
