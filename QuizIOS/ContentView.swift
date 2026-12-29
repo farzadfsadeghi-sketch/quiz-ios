@@ -37,10 +37,12 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, minHeight: 72)
                         .multilineTextAlignment(.center)
 
-                    Text(status)
+                    Text(status.hasPrefix("Server:") ? "Server error — check Master connection" : status)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
                 }
                 .padding(.top, 8)
