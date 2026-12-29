@@ -17,6 +17,27 @@ jobs:
             -configuration Release -sdk iphoneos \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Apply and verify runtime privacy permissions
+        run: |
+          APP="build/Build/Products/Release-iphoneos/QuizIOS.app"
+          PLIST="$APP/Info.plist"
+          # XcodeGen-generated Info.plist replaces the source Info.plist;
+          # explicitly apply essential runtime permissions to the built app.
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Quiz uses the rear camera to capture practice questions and send still images to your private Quiz server for analysis." "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p = Path("build/Build/Products/Release-iphoneos/QuizIOS.app/Info.plist")
+          with p.open("rb") as f:
+              data = plistlib.load(f)
+          assert data.get("NSCameraUsageDescription"), "Camera permission missing"
+          assert data["NSAppTransportSecurity"]["NSAllowsArbitraryLoads"] is True
+          print("Validated app Info.plist, camera privacy, Tailscale HTTP")
+          PY
       - name: Package IPA
         run: |
           mkdir -p Payload
