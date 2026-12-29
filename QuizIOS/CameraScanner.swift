@@ -11,6 +11,7 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     @Published private(set) var status = "Camera starting…"
     @Published private(set) var isRunning = false
     @Published private(set) var lastCapture = "No image sent yet"
+    @Published private(set) var answerText = "—"
 
     private let sessionQueue = DispatchQueue(label: "quiz.camera.session")
     private let frameQueue = DispatchQueue(label: "quiz.camera.frames")
@@ -21,15 +22,16 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var endpoint = QuizDefaults.serverURL
     private var selectedModel = QuizDefaults.model
     private var interval = QuizDefaults.nextSeconds
-    private var lastSubmitted = Date.distantPast
+    private var timeoutSeconds = 180.0
+    private var lastCompleted = Date.distantPast
     private var requestInFlight = false
-    private var manualCaptureRequested = false
 
-    func updateSettings(serverURL: String, model: String, seconds: Double) {
+    func updateSettings(serverURL: String, model: String, seconds: Double, timeout: Double) {
         frameQueue.async {
             self.endpoint = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
             self.selectedModel = model
             self.interval = max(1, seconds)
+            self.timeoutSeconds = max(10, timeout)
         }
     }
 
@@ -57,10 +59,6 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             if self.session.isRunning { self.session.stopRunning() }
             DispatchQueue.main.async { self.isRunning = false }
         }
-    }
-
-    func captureNow() {
-        frameQueue.async { self.manualCaptureRequested = true }
     }
 
     /// Keep the transmitted JPEG aligned with the landscape camera preview.
@@ -121,15 +119,13 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = Date()
-        let manual = manualCaptureRequested
         guard !requestInFlight,
-              (manual || now.timeIntervalSince(lastSubmitted) >= interval),
+              now.timeIntervalSince(lastCompleted) >= interval,
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
         else { return }
 
-        manualCaptureRequested = false
-        lastSubmitted = now
         requestInFlight = true
+        DispatchQueue.main.async { self.answerText = "Still processing..." }
 
         var image = CIImage(cvPixelBuffer: pixelBuffer)
         let width = image.extent.width
@@ -142,7 +138,8 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             options: [:]
         ) else {
             requestInFlight = false
-            publishStatus("Could not capture camera image")
+            lastCompleted = Date()
+            publishFailure("Could not capture camera image")
             return
         }
 
@@ -150,35 +147,54 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         guard let url = URL(string: server + "/frame"),
               url.scheme == "http" || url.scheme == "https" else {
             requestInFlight = false
-            publishStatus("Invalid server URL")
+            lastCompleted = Date()
+            publishFailure("Invalid server URL")
             return
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = jpeg
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeoutSeconds
         request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         request.setValue(selectedModel, forHTTPHeaderField: "X-Model")
 
         publishStatus("Sending camera image…")
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self else { return }
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            var message = "Image sent — waiting for answer"
-            if let error {
-                message = "Server connection failed: " + error.localizedDescription
-            } else if code != 200 {
-                let detail = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                message = "Server HTTP " + String(code) + ": " + String(detail.prefix(100))
-            }
-            self.publishStatus(message)
-            if code == 200 {
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let parsed = data.flatMap { try? JSONDecoder().decode(LatestAnswer.self, from: $0) }
+            let receivedAnswer = httpStatus == 200 ? parsed?.answer : nil
+
+            if let receivedAnswer, !receivedAnswer.isEmpty {
                 DispatchQueue.main.async {
+                    self.answerText = receivedAnswer
                     self.lastCapture = Date().formatted(date: .omitted, time: .standard)
+                    self.status = "Answer received"
                 }
+            } else {
+                let description: String
+                if (error as? URLError)?.code == .timedOut {
+                    description = "Timeout after \(Int(self.timeoutSeconds)) seconds"
+                } else if let error {
+                    description = "Connection: \(error.localizedDescription)"
+                } else {
+                    description = "Server error \(httpStatus)"
+                }
+                self.publishFailure(description)
             }
-            self.frameQueue.async { self.requestInFlight = false }
+            // Start the Next(s) delay after receiving an answer or timing out.
+            self.frameQueue.async {
+                self.lastCompleted = Date()
+                self.requestInFlight = false
+            }
         }.resume()
+    }
+
+    private func publishFailure(_ description: String) {
+        DispatchQueue.main.async {
+            self.answerText = "—"
+            self.status = description
+        }
     }
 
     private func publishStatus(_ text: String) {
