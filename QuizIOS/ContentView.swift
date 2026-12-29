@@ -6,12 +6,11 @@ struct ContentView: View {
     @AppStorage("serverURL") private var serverURL = QuizDefaults.serverURL
     @AppStorage("nextSeconds") private var nextSeconds = QuizDefaults.nextSeconds
     @AppStorage("model") private var model = QuizDefaults.model
+    @AppStorage("timeoutSeconds") private var timeoutSeconds = 180.0
     @StateObject private var camera = CameraScanner()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var answer = ""
     @State private var status = "Not started"
     @State private var pip = AnswerPiP()
-    @State private var poller: Timer?
     @State private var advancedOpen = false
 
     private let models: [(label: String, tag: String)] = [
@@ -44,11 +43,9 @@ struct ContentView: View {
             syncCameraSettings()
             camera.setLandscapeOrientation()
             camera.start()
-            startPolling()
         }
         .onDisappear {
             camera.stop()
-            poller?.invalidate()
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -67,6 +64,10 @@ struct ContentView: View {
         .onChange(of: serverURL) { _ in syncCameraSettings() }
         .onChange(of: nextSeconds) { _ in syncCameraSettings() }
         .onChange(of: model) { _ in syncCameraSettings() }
+        .onChange(of: timeoutSeconds) { _ in syncCameraSettings() }
+        .onReceive(camera.$answerText) { newAnswer in
+            pip.answer = newAnswer
+        }
     }
 
     private var resultsPanel: some View {
@@ -79,7 +80,7 @@ struct ContentView: View {
                 .fill(Color.secondary.opacity(0.5))
                 .frame(height: 1)
 
-            Text(answer.isEmpty ? "—" : answer)
+            Text(camera.answerText)
                 .font(.system(size: 52, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.4)
                 .lineLimit(2)
@@ -156,30 +157,18 @@ struct ContentView: View {
                 .accessibilityLabel("Select model")
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    camera.captureNow()
-                } label: {
-                    Label("Capture", systemImage: "camera")
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .lineLimit(1)
+            Button {
+                if camera.isRunning {
+                    camera.stop()
+                } else {
+                    camera.start()
                 }
-                .buttonStyle(.borderedProminent)
-
-                Button {
-                    if camera.isRunning {
-                        camera.stop()
-                    } else {
-                        camera.start()
-                    }
-                } label: {
-                    Label(camera.isRunning ? "Stop" : "Start",
-                          systemImage: camera.isRunning ? "stop.fill" : "play.fill")
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.bordered)
+            } label: {
+                Label(camera.isRunning ? "Pause Camera" : "Start Camera",
+                      systemImage: camera.isRunning ? "pause.fill" : "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 34)
             }
+            .buttonStyle(.bordered)
 
             Button(action: saveConfig) {
                 Label("Save settings", systemImage: "square.and.arrow.up")
@@ -187,8 +176,13 @@ struct ContentView: View {
             }
             .buttonStyle(.bordered)
 
-            DisclosureGroup("Connection / PiP", isExpanded: $advancedOpen) {
+            DisclosureGroup("Settings", isExpanded: $advancedOpen) {
                 VStack(alignment: .leading, spacing: 8) {
+                    Stepper(value: $timeoutSeconds, in: 10...300, step: 10) {
+                        Text("Timeout: \(Int(timeoutSeconds)) s")
+                    }
+                    .accessibilityLabel("Response timeout seconds")
+
                     TextField("Server URL", text: $serverURL)
                         .font(.caption.monospaced())
                         .textFieldStyle(.roundedBorder)
@@ -213,7 +207,7 @@ struct ContentView: View {
     }
 
     private func syncCameraSettings() {
-        camera.updateSettings(serverURL: serverURL, model: model, seconds: nextSeconds)
+        camera.updateSettings(serverURL: serverURL, model: model, seconds: nextSeconds, timeout: timeoutSeconds)
     }
 
     private func startPiP() {
@@ -223,28 +217,9 @@ struct ContentView: View {
             .compactMap({ $0 as? UIWindowScene }).first?.windows.first {
             pip.setup(in: window)
         }
-        pip.answer = answer.isEmpty ? "Quiz" : answer
+        pip.answer = camera.answerText
         pip.start()
         status = "PiP started — switch to the question app"
-    }
-
-    private func startPolling() {
-        poller?.invalidate()
-        poller = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            guard let url = URL(string: serverURL + "/latest") else { return }
-            URLSession.shared.dataTask(with: url) { data, _, _ in
-                guard let data,
-                      let latest = try? JSONDecoder().decode(LatestAnswer.self, from: data)
-                else { return }
-                DispatchQueue.main.async {
-                    if !latest.answer.isEmpty, latest.answer != answer {
-                        answer = latest.answer
-                        pip.answer = latest.answer
-                    }
-                    if !latest.error.isEmpty { status = "Server: \(latest.error)" }
-                }
-            }.resume()
-        }
     }
 
     private func saveConfig() {
