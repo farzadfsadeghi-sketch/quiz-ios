@@ -12,6 +12,10 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 HOST = os.environ.get("QUIZ_HOST", "127.0.0.1")
 PORT = int(os.environ.get("QUIZ_PORT", "8766"))
 MAX_FRAME = 8 * 1024 * 1024
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+OPENAI_API_URL = os.environ.get("OPENAI_API_URL", "https://api.openai.com/v1/responses")
+VALID_MODELS = {"qwen3-vl:8b", "qwen3-vl:32b", "qwen3-vl:30b-a3b-instruct", "qwen3-vl:32b-instruct", "chatgpt", "interview"}
+INTERVIEW_MODEL = os.environ.get("QUIZ_INTERVIEW_MODEL", "qwen3-vl:32b-instruct")
 
 PROMPT = (
     "This screenshot shows PMP exam-style practice question(s). Read the full "
@@ -44,6 +48,56 @@ def ask_ollama(jpeg: bytes, model: str) -> str:
         return json.loads(r.read())["response"].strip()
 
 
+def ask_chatgpt(jpeg: bytes) -> str:
+    """Server-side API integration; ChatGPT web subscriptions are not API keys."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("ChatGPT API not configured: set OPENAI_API_KEY on master")
+    payload = {
+        "model": OPENAI_MODEL,
+        "store": False,
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": PROMPT},
+                {"type": "input_image", "image_url":
+                 "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(), "detail": "high"},
+            ],
+        }],
+    }
+    req = urllib.request.Request(
+        OPENAI_API_URL, data=json.dumps(payload).encode(),
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        data = json.loads(resp.read())
+    parts = [
+        chunk.get("text", "")
+        for item in data.get("output", [])
+        if item.get("type") == "message"
+        for chunk in item.get("content", [])
+        if chunk.get("type") == "output_text"
+    ]
+    answer = "\\n".join(parts).strip()
+    if not answer:
+        raise RuntimeError("ChatGPT API returned no answer text")
+    return answer
+
+
+def ask_interview(jpeg: bytes) -> str:
+    """Distinct Interview mode uses the configured Ollama vision model."""
+    return ask_ollama(jpeg, INTERVIEW_MODEL)
+
+
+def answer_with_model(jpeg: bytes, model: str) -> str:
+    if model == "chatgpt":
+        return ask_chatgpt(jpeg)
+    if model == "interview":
+        return ask_interview(jpeg)
+    if model not in VALID_MODELS:
+        raise ValueError("Unsupported model: " + model)
+    return ask_ollama(jpeg, model)
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         data = json.dumps(obj).encode()
@@ -74,7 +128,10 @@ class Handler(BaseHTTPRequestHandler):
                     if "next_seconds" in cfg:
                         state["config"]["next_seconds"] = max(1.0, float(cfg["next_seconds"]))
                     if cfg.get("model"):
-                        state["config"]["model"] = str(cfg["model"])
+                        selected = str(cfg["model"])
+                        if selected not in VALID_MODELS:
+                            raise ValueError("unsupported model")
+                        state["config"]["model"] = selected
                 self._json(200, state["config"])
             except Exception as e:
                 self._json(400, {"error": str(e)})
@@ -88,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": "busy, frame dropped (latest-only)"}); return
         try:
             model = self.headers.get("X-Model") or state["config"]["model"]
-            answer = ask_ollama(jpeg, model)
+            answer = answer_with_model(jpeg, model)
             with lock:
                 state["latest"] = {"answer": answer,
                                     "seq": state["latest"]["seq"] + 1,
