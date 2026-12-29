@@ -54,7 +54,7 @@ struct ContentView: View {
                         Spacer()
                         Text(camera.isRunning ? "LIVE" : "OFF")
                             .font(.caption.bold())
-                            .foregroundStyle(camera.isRunning ? .green : .secondary)
+                            .foregroundStyle(camera.isRunning ? Color.green : Color.secondary)
                     }
 
                     CameraPreview(session: camera.session)
