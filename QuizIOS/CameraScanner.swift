@@ -103,9 +103,6 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = Date()
-        if selectedModel == "chatgpt" {
-            return // Browser-only mode is not a local inference endpoint.
-        }
         let manual = manualCaptureRequested
         guard !requestInFlight,
               (manual || now.timeIntervalSince(lastSubmitted) >= interval),
