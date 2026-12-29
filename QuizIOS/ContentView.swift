@@ -18,11 +18,9 @@ struct ContentView: View {
         ("32B (accurate, slower)", "qwen3-vl:32b"),
         ("30B-A3B (fast MoE)", "qwen3-vl:30b-a3b-instruct"),
         ("32B Instruct (faster)", "qwen3-vl:32b-instruct"),
-        ("ChatGPT (browser, manual)", "chatgpt"),
+        ("ChatGPT (Master browser)", "chatgpt"),
         ("Interview", "interview")
     ]
-
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ScrollView {
@@ -147,19 +145,6 @@ struct ContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
 
-                    if model == "chatgpt" {
-                        Button {
-                            openURL(URL(string: "https://chatgpt.com")!)
-                        } label: {
-                            Label("Open ChatGPT in browser", systemImage: "safari")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Text("ChatGPT is not a local model. Use the browser manually; Quiz cannot automatically read ChatGPT answers without a separate integration.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
                     Button(action: saveConfig) {
                         Label("Save settings to server", systemImage: "square.and.arrow.up")
                             .font(.body.weight(.medium))
@@ -241,10 +226,6 @@ struct ContentView: View {
     }
 
     private func saveConfig() {
-        if model == "chatgpt" {
-            status = "ChatGPT browser mode: open it manually; local Quiz server remains unchanged."
-            return
-        }
         guard let url = URL(string: serverURL + "/config") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
