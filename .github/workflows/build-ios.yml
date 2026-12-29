@@ -28,6 +28,9 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
           python3 - <<'PY'
           import plistlib
           from pathlib import Path
@@ -36,7 +39,8 @@ jobs:
               data = plistlib.load(f)
           assert data.get("NSCameraUsageDescription"), "Camera permission missing"
           assert data["NSAppTransportSecurity"]["NSAllowsArbitraryLoads"] is True
-          print("Validated app Info.plist, camera privacy, Tailscale HTTP")
+          assert data["UISupportedInterfaceOrientations"] == ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+          print("Validated camera privacy, Tailscale HTTP, and landscape orientations")
           PY
       - name: Package IPA
         run: |
