@@ -63,6 +63,24 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         frameQueue.async { self.manualCaptureRequested = true }
     }
 
+    /// Keep the transmitted JPEG aligned with the landscape camera preview.
+    func setLandscapeOrientation() {
+        let interface = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.interfaceOrientation
+        let orientation: AVCaptureVideoOrientation =
+            interface == .landscapeLeft ? .landscapeLeft : .landscapeRight
+
+        sessionQueue.async {
+            for output in self.session.outputs {
+                if let connection = output.connection(with: .video),
+                   connection.isVideoOrientationSupported {
+                    connection.videoOrientation = orientation
+                }
+            }
+        }
+    }
+
     private func configureAndRun() {
         sessionQueue.async {
             if !self.isConfigured {
@@ -87,7 +105,7 @@ final class CameraScanner: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.session.addOutput(output)
                 if let connection = output.connection(with: .video),
                    connection.isVideoOrientationSupported {
-                    connection.videoOrientation = .portrait
+                    connection.videoOrientation = .landscapeRight
                 }
                 self.isConfigured = true
             }
@@ -174,7 +192,7 @@ struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
         view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspectFill
+        view.previewLayer.videoGravity = .resizeAspect
         return view
     }
 
@@ -188,5 +206,14 @@ final class CameraPreviewView: UIView {
 
     var previewLayer: AVCaptureVideoPreviewLayer {
         layer as! AVCaptureVideoPreviewLayer
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let connection = previewLayer.connection,
+              connection.isVideoOrientationSupported else { return }
+        connection.videoOrientation =
+            window?.windowScene?.interfaceOrientation == .landscapeLeft
+                ? .landscapeLeft : .landscapeRight
     }
 }
