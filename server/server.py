@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": "busy, frame dropped (latest-only)"}); return
         try:
             model = self.headers.get("X-Model") or state["config"]["model"]
-            answer = ask_ollama(jpeg, model)
+            answer = ask_ollama(jpeg, "qwen3-vl:32b-instruct" if model == "interview" else model)
             with lock:
                 state["latest"] = {"answer": answer,
                                     "seq": state["latest"]["seq"] + 1,
