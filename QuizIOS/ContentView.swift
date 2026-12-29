@@ -1,24 +1,12 @@
 import SwiftUI
-import ReplayKit
 import AVFoundation
-
-/// Apple's system broadcast control must remain tappable; a regular SwiftUI
-/// button cannot replace it.
-struct BroadcastPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let view = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
-        view.preferredExtension = QuizDefaults.broadcastBundleID
-        view.showsMicrophoneButton = false
-        return view
-    }
-
-    func updateUIView(_ view: RPSystemBroadcastPickerView, context: Context) {}
-}
 
 struct ContentView: View {
     @AppStorage("serverURL") private var serverURL = QuizDefaults.serverURL
     @AppStorage("nextSeconds") private var nextSeconds = QuizDefaults.nextSeconds
     @AppStorage("model") private var model = QuizDefaults.model
+    @StateObject private var camera = CameraScanner()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var answer = ""
     @State private var status = "Not started"
     @State private var pip = AnswerPiP()
@@ -58,6 +46,53 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Live camera", systemImage: "camera")
+                            .font(.headline)
+                        Spacer()
+                        Text(camera.isRunning ? "LIVE" : "OFF")
+                            .font(.caption.bold())
+                            .foregroundStyle(camera.isRunning ? .green : .secondary)
+                    }
+
+                    CameraPreview(session: camera.session)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 250)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel("Rear camera live preview")
+
+                    Text(camera.status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            camera.captureNow()
+                        } label: {
+                            Label("Capture now", systemImage: "camera.shutter.button")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            if camera.isRunning { camera.stop() } else { camera.start() }
+                        } label: {
+                            Label(camera.isRunning ? "Stop" : "Start",
+                                  systemImage: camera.isRunning ? "stop.fill" : "play.fill")
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Text("The rear camera takes a still image automatically at the selected interval while this app is open.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
 
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
@@ -103,22 +138,6 @@ struct ContentView: View {
                     Text("Controls")
                         .font(.headline)
 
-                    HStack(spacing: 14) {
-                        BroadcastPicker()
-                            .frame(width: 60, height: 60)
-                            .accessibilityLabel("Start screen broadcast")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Start broadcast")
-                                .font(.body.weight(.semibold))
-                            Text("Tap the icon to select Quiz Broadcast")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
                     Button(action: startPiP) {
                         Label("Answer window (PiP)", systemImage: "pip")
                             .font(.body.weight(.semibold))
@@ -153,7 +172,7 @@ struct ContentView: View {
                 .padding(16)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
 
-                Text("1. Tap the broadcast icon, choose Quiz, and start broadcasting. 2. Tap Answer window. 3. Switch to the question app. The recording indicator stays visible while Quiz runs; stop recording using the indicator or Control Center.")
+                Text("1. Point the rear camera at a practice question. 2. Quiz automatically captures a still image at the Next interval, or tap Capture now. 3. The answer appears above. PiP can display the last answer, but iOS pauses camera capture when Quiz is no longer foreground.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -164,8 +183,30 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
-        .onAppear { startPolling() }
-        .onDisappear { poller?.invalidate() }
+        .onAppear {
+            syncCameraSettings()
+            camera.start()
+            startPolling()
+        }
+        .onDisappear {
+            camera.stop()
+            poller?.invalidate()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                syncCameraSettings()
+                camera.start()
+            } else {
+                camera.stop()
+            }
+        }
+        .onChange(of: serverURL) { _ in syncCameraSettings() }
+        .onChange(of: nextSeconds) { _ in syncCameraSettings() }
+        .onChange(of: model) { _ in syncCameraSettings() }
+    }
+
+    private func syncCameraSettings() {
+        camera.updateSettings(serverURL: serverURL, model: model, seconds: nextSeconds)
     }
 
     private func startPiP() {
