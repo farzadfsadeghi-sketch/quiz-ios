@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 
+/// Landscape-first interface matching the hand-drawn Quiz control layout.
 struct ContentView: View {
     @AppStorage("serverURL") private var serverURL = QuizDefaults.serverURL
     @AppStorage("nextSeconds") private var nextSeconds = QuizDefaults.nextSeconds
@@ -11,177 +12,53 @@ struct ContentView: View {
     @State private var status = "Not started"
     @State private var pip = AnswerPiP()
     @State private var poller: Timer?
+    @State private var advancedOpen = false
 
-    // Match the Windows Quiz Test menu exactly.
     private let models: [(label: String, tag: String)] = [
         ("8B (fast)", "qwen3-vl:8b"),
-        ("32B (accurate, slower)", "qwen3-vl:32b"),
-        ("30B-A3B (fast MoE)", "qwen3-vl:30b-a3b-instruct"),
-        ("32B Instruct (faster)", "qwen3-vl:32b-instruct"),
-        ("ChatGPT (Master browser)", "chatgpt"),
+        ("32B (accurate)", "qwen3-vl:32b"),
+        ("30B-A3B (MoE)", "qwen3-vl:30b-a3b-instruct"),
+        ("32B Instruct", "qwen3-vl:32b-instruct"),
+        ("ChatGPT (Master)", "chatgpt"),
         ("Interview", "interview")
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(spacing: 10) {
-                    Text("Quiz")
-                        .font(.largeTitle.bold())
-                        .frame(maxWidth: .infinity)
-
-                    Text(answer.isEmpty ? "—" : answer)
-                        .font(.system(size: 58, weight: .bold, design: .rounded))
-                        .minimumScaleFactor(0.35)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .multilineTextAlignment(.center)
-
-                    Text(status.hasPrefix("Server:") ? "Server error — check Master connection" : status)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            ScrollView(.vertical) {
+                HStack(alignment: .top, spacing: 16) {
+                    resultsPanel
+                        .frame(width: max(200, geometry.size.width * 0.44),
+                               alignment: .topLeading)
+                    controlPanel
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(.top, 8)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Live camera", systemImage: "camera")
-                            .font(.headline)
-                        Spacer()
-                        Text(camera.isRunning ? "LIVE" : "OFF")
-                            .font(.caption.bold())
-                            .foregroundStyle(camera.isRunning ? Color.green : Color.secondary)
-                    }
-
-                    CameraPreview(session: camera.session)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 250)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .accessibilityLabel("Rear camera live preview")
-
-                    Text(camera.status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 12) {
-                        Button {
-                            camera.captureNow()
-                        } label: {
-                            Label("Capture now", systemImage: "camera.shutter.button")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            if camera.isRunning { camera.stop() } else { camera.start() }
-                        } label: {
-                            Label(camera.isRunning ? "Stop" : "Start",
-                                  systemImage: camera.isRunning ? "stop.fill" : "play.fill")
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-
-                    Text("The rear camera takes a still image automatically at the selected interval while this app is open.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(16)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Text("Next (s): \(Int(nextSeconds))")
-                            .font(.body.weight(.medium))
-                        Spacer(minLength: 12)
-                        Stepper("Next interval", value: $nextSeconds,
-                                in: 1...30, step: 1)
-                            .labelsHidden()
-                            .fixedSize()
-                    }
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("Model")
-                            .font(.subheadline.weight(.semibold))
-                        Picker("Model", selection: $model) {
-                            ForEach(models, id: \.tag) { option in
-                                Text(option.label).tag(option.tag)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("Server URL")
-                            .font(.subheadline.weight(.semibold))
-                        TextField("http://100.95.91.112:8766", text: $serverURL)
-                            .font(.system(.subheadline, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .keyboardType(.URL)
-                            .textContentType(.URL)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.done)
-                            .accessibilityLabel("Server URL")
-                    }
-                }
-                .padding(16)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Controls")
-                        .font(.headline)
-
-                    Button(action: startPiP) {
-                        Label("Answer window (PiP)", systemImage: "pip")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button(action: saveConfig) {
-                        Label("Save settings to server", systemImage: "square.and.arrow.up")
-                            .font(.body.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(16)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-
-                Text("1. Point the rear camera at a practice question. 2. Quiz automatically captures a still image at the Next interval, or tap Capture now. 3. The answer appears above. PiP can display the last answer, but iOS pauses camera capture when Quiz is no longer foreground.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .frame(maxWidth: 600)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
         .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             syncCameraSettings()
+            camera.setLandscapeOrientation()
             camera.start()
             startPolling()
         }
         .onDisappear {
             camera.stop()
             poller?.invalidate()
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            camera.setLandscapeOrientation()
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 syncCameraSettings()
+                camera.setLandscapeOrientation()
                 camera.start()
             } else {
                 camera.stop()
@@ -190,6 +67,149 @@ struct ContentView: View {
         .onChange(of: serverURL) { _ in syncCameraSettings() }
         .onChange(of: nextSeconds) { _ in syncCameraSettings() }
         .onChange(of: model) { _ in syncCameraSettings() }
+    }
+
+    private var resultsPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Quiz")
+                .font(.system(size: 38, weight: .bold))
+                .lineLimit(1)
+
+            Rectangle()
+                .fill(Color.secondary.opacity(0.5))
+                .frame(height: 1)
+
+            Text(answer.isEmpty ? "—" : answer)
+                .font(.system(size: 52, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.4)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .accessibilityLabel("Quiz answer")
+
+            HStack(spacing: 6) {
+                Image(systemName: "camera")
+                Text("Live Camera")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(camera.isRunning ? Color.green : Color.gray)
+                    .frame(width: 8, height: 8)
+                Text(camera.isRunning ? "LIVE" : "OFF")
+                    .font(.caption.weight(.bold))
+            }
+
+            CameraPreview(session: camera.session)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel("Live landscape rear camera preview")
+
+            Text(camera.status.hasPrefix("Server") ? "Camera server error" : camera.status)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var controlPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                Text("Next (s):")
+                    .font(.headline)
+                Text("\(Int(nextSeconds))")
+                    .font(.title2.monospacedDigit().bold())
+                    .frame(minWidth: 28)
+                Spacer(minLength: 0)
+                Button {
+                    nextSeconds = max(1, nextSeconds - 1)
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 30, height: 36)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Decrease next seconds")
+
+                Button {
+                    nextSeconds = min(30, nextSeconds + 1)
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 30, height: 36)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Increase next seconds")
+            }
+
+            HStack(spacing: 8) {
+                Text("Model")
+                    .font(.headline)
+                Spacer(minLength: 4)
+                Picker("Model", selection: $model) {
+                    ForEach(models, id: \.tag) { option in
+                        Text(option.label).tag(option.tag)
+                    }
+                }
+                .pickerStyle(.menu)
+                .lineLimit(1)
+                .accessibilityLabel("Select model")
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    camera.captureNow()
+                } label: {
+                    Label("Capture", systemImage: "camera")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    if camera.isRunning {
+                        camera.stop()
+                    } else {
+                        camera.start()
+                    }
+                } label: {
+                    Label(camera.isRunning ? "Stop" : "Start",
+                          systemImage: camera.isRunning ? "stop.fill" : "play.fill")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Button(action: saveConfig) {
+                Label("Save settings", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.bordered)
+
+            DisclosureGroup("Connection / PiP", isExpanded: $advancedOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Server URL", text: $serverURL)
+                        .font(.caption.monospaced())
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Button("Answer window (PiP)", action: startPiP)
+                        .buttonStyle(.bordered)
+
+                    Text(status.hasPrefix("Server:") ?
+                         "Server error — check Master" : status)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .padding(.top, 8)
+            }
+            .font(.caption)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func syncCameraSettings() {
