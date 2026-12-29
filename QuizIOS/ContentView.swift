@@ -2,14 +2,17 @@ import SwiftUI
 import ReplayKit
 import AVFoundation
 
+/// Apple's system broadcast control must remain tappable; a regular SwiftUI
+/// button cannot replace it.
 struct BroadcastPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let v = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
-        v.preferredExtension = QuizDefaults.broadcastBundleID
-        v.showsMicrophoneButton = false
-        return v
+        let view = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
+        view.preferredExtension = QuizDefaults.broadcastBundleID
+        view.showsMicrophoneButton = false
+        return view
     }
-    func updateUIView(_ v: RPSystemBroadcastPickerView, context: Context) {}
+
+    func updateUIView(_ view: RPSystemBroadcastPickerView, context: Context) {}
 }
 
 struct ContentView: View {
@@ -21,45 +24,132 @@ struct ContentView: View {
     @State private var pip = AnswerPiP()
     @State private var poller: Timer?
 
-    private let models = ["qwen3-vl:32b-instruct", "qwen3-vl:30b-a3b-instruct",
-                          "qwen3-vl:8b"]
+    private let models = [
+        "qwen3-vl:32b-instruct",
+        "qwen3-vl:30b-a3b-instruct",
+        "qwen3-vl:8b"
+    ]
 
     var body: some View {
-        VStack(spacing: 18) {
-            Text("Quiz").font(.largeTitle.bold())
-            Text(answer.isEmpty ? "—" : answer)
-                .font(.system(size: 64, weight: .bold)).minimumScaleFactor(0.4)
-            Text(status).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 10) {
+                    Text("Quiz")
+                        .font(.largeTitle.bold())
+                        .frame(maxWidth: .infinity)
 
-            Stepper("Next (s): \(Int(nextSeconds))", value: $nextSeconds,
-                    in: 1...30, step: 1)
-            Picker("Model", selection: $model) {
-                ForEach(models, id: \.self) { Text($0).tag($0) }
-            }
-            TextField("Server (master Tailscale)", text: $serverURL)
-                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                    Text(answer.isEmpty ? "—" : answer)
+                        .font(.system(size: 58, weight: .bold, design: .rounded))
+                        .minimumScaleFactor(0.35)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                        .multilineTextAlignment(.center)
 
-            HStack(spacing: 24) {
-                VStack { BroadcastPicker().frame(width: 60, height: 60)
-                         Text("Start broadcast").font(.caption) }
-                Button("Answer window (PiP)") { startPiP() }
+                    Text(status)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Text("Next (s): \(Int(nextSeconds))")
+                            .font(.body.weight(.medium))
+                        Spacer(minLength: 12)
+                        Stepper("Next interval", value: $nextSeconds,
+                                in: 1...30, step: 1)
+                            .labelsHidden()
+                            .fixedSize()
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Model")
+                            .font(.subheadline.weight(.semibold))
+                        Picker("Model", selection: $model) {
+                            ForEach(models, id: \.self) { option in
+                                Text(option).tag(option)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Server URL")
+                            .font(.subheadline.weight(.semibold))
+                        TextField("http://100.95.91.112:8766", text: $serverURL)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.done)
+                            .accessibilityLabel("Server URL")
+                    }
+                }
+                .padding(16)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Controls")
+                        .font(.headline)
+
+                    HStack(spacing: 14) {
+                        BroadcastPicker()
+                            .frame(width: 60, height: 60)
+                            .accessibilityLabel("Start screen broadcast")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Start broadcast")
+                                .font(.body.weight(.semibold))
+                            Text("Tap the icon to select Quiz Broadcast")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button(action: startPiP) {
+                        Label("Answer window (PiP)", systemImage: "pip")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
                     .buttonStyle(.borderedProminent)
+
+                    Button(action: saveConfig) {
+                        Label("Save settings to server", systemImage: "square.and.arrow.up")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(16)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+
+                Text("1. Tap the broadcast icon, choose Quiz, and start broadcasting. 2. Tap Answer window. 3. Switch to the question app. The recording indicator stays visible while Quiz runs; stop recording using the indicator or Control Center.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Button("Save settings to server") { saveConfig() }
-            Text("1) Tap Start broadcast, choose Quiz, Start Broadcast. "
-                 + "2) Tap Answer window. 3) Switch to the question app. "
-                 + "The red recording indicator stays visible while Quiz runs. "
-                 + "Stop from the red indicator or Control Center.")
-                .font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: 600)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity)
         }
-        .padding()
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { startPolling() }
         .onDisappear { poller?.invalidate() }
     }
 
     private func startPiP() {
-        // PiP needs an active audio session to keep running in background.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         if let window = UIApplication.shared.connectedScenes
