@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Quiz iOS frame server. Stdlib only.
+"""Quiz iOS frame server.
 
-Receives a JPEG frame from the iOS broadcast extension, asks Ollama on
-master, stores the latest answer for the app's PiP window to poll.
-Bind to the Tailscale interface only in production (see README).
+Receives a JPEG frame from the iOS broadcast extension, asks the selected
+model (Ollama on master, or ChatGPT via a visible Edge profile on master
+when model="chatgpt"), stores the latest answer for the app's PiP window
+to poll. Bind to the Tailscale interface only in production (see README).
 """
 import base64, json, os, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,9 @@ PROMPT = (
     "'N:B'; multiple-response 'N:A,C'; matching 'N: A-3 B-1 C-4 D-2'; "
     "ordering 'N: C>A>D>B'. Use option labels exactly as shown."
 )
+
+MODELS = ("qwen3-vl:8b", "qwen3-vl:32b", "qwen3-vl:30b-a3b-instruct",
+          "qwen3-vl:32b-instruct", "chatgpt")
 
 state = {
     "config": {"next_seconds": 3.0, "model": "qwen3-vl:32b-instruct"},
@@ -42,6 +46,19 @@ def ask_ollama(jpeg: bytes, model: str) -> str:
         headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.loads(r.read())["response"].strip()
+
+
+def ask_chatgpt(jpeg: bytes) -> str:
+    from chatgpt_browser import ask_chatgpt as _ask
+    return _ask(jpeg, PROMPT)
+
+
+def ask_model(jpeg: bytes, model: str) -> str:
+    if model not in MODELS:
+        raise ValueError(f"unknown model: {model}")
+    if model == "chatgpt":
+        return ask_chatgpt(jpeg)
+    return ask_ollama(jpeg, model)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -73,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     if "next_seconds" in cfg:
                         state["config"]["next_seconds"] = max(1.0, float(cfg["next_seconds"]))
-                    if cfg.get("model"):
+                    if cfg.get("model") in MODELS:
                         state["config"]["model"] = str(cfg["model"])
                 self._json(200, state["config"])
             except Exception as e:
@@ -88,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": "busy, frame dropped (latest-only)"}); return
         try:
             model = self.headers.get("X-Model") or state["config"]["model"]
-            answer = ask_ollama(jpeg, model)
+            answer = ask_model(jpeg, model)
             with lock:
                 state["latest"] = {"answer": answer,
                                     "seq": state["latest"]["seq"] + 1,

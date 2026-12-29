@@ -34,9 +34,29 @@ class TestServer(unittest.TestCase):
         _, cfg = call("/config", json.dumps({"next_seconds": 5}).encode())
         self.assertEqual(cfg["next_seconds"], 5.0)
         call("/config", json.dumps({"next_seconds": 3}).encode())
+        before = call("/latest")[1]["seq"]
         status, latest = call("/frame", b"\xff\xd8fakejpeg", "image/jpeg")
-        self.assertEqual((status, latest["answer"], latest["seq"]), (200, "12:B", 1))
+        self.assertEqual((status, latest["answer"], latest["seq"]),
+                         (200, "12:B", before + 1))
         self.assertEqual(call("/latest")[1]["answer"], "12:B")
+
+    def test_chatgpt_routing_and_model_allowlist(self):
+        seen = {}
+        original = server.ask_chatgpt
+        server.ask_chatgpt = lambda jpeg: seen.update(jpeg=jpeg) or "3:A"
+        try:
+            _, cfg = call("/config", json.dumps({"model": "chatgpt"}).encode())
+            self.assertEqual(cfg["model"], "chatgpt")
+            status, latest = call("/frame", b"\xff\xd8chatgpt", "image/jpeg")
+            self.assertEqual((status, latest["answer"]), (200, "3:A"))
+            self.assertEqual(seen["jpeg"], b"\xff\xd8chatgpt")
+            # Unknown models are not saved.
+            _, cfg = call("/config", json.dumps({"model": "nope"}).encode())
+            self.assertEqual(cfg["model"], "chatgpt")
+        finally:
+            server.ask_chatgpt = original
+            call("/config", json.dumps(
+                {"model": "qwen3-vl:32b-instruct"}).encode())
 
 if __name__ == "__main__":
     unittest.main()

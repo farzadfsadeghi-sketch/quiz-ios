@@ -21,8 +21,13 @@ struct ContentView: View {
     @State private var pip = AnswerPiP()
     @State private var poller: Timer?
 
-    private let models = ["qwen3-vl:32b-instruct", "qwen3-vl:30b-a3b-instruct",
-                          "qwen3-vl:8b"]
+    private let models: [(label: String, tag: String)] = [
+        ("8B (fast)", "qwen3-vl:8b"),
+        ("32B (accurate, slower)", "qwen3-vl:32b"),
+        ("30B-A3B (fast MoE)", "qwen3-vl:30b-a3b-instruct"),
+        ("32B Instruct (faster)", "qwen3-vl:32b-instruct"),
+        ("ChatGPT (browser on master)", "chatgpt"),
+    ]
 
     var body: some View {
         VStack(spacing: 18) {
@@ -34,7 +39,7 @@ struct ContentView: View {
             Stepper("Next (s): \(Int(nextSeconds))", value: $nextSeconds,
                     in: 1...30, step: 1)
             Picker("Model", selection: $model) {
-                ForEach(models, id: \.self) { Text($0).tag($0) }
+                ForEach(models, id: \.tag) { Text($0.label).tag($0.tag) }
             }
             TextField("Server (master Tailscale)", text: $serverURL)
                 .textFieldStyle(.roundedBorder).autocorrectionDisabled()

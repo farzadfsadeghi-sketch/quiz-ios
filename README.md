@@ -10,8 +10,13 @@ Visible practice tool. Question on the iPhone, answer on the iPhone.
    **Next** seconds (default 3, adjustable 1–30) to the server on master.
    Frames are downscaled, near-duplicates skipped, and a frame is dropped
    while the model is still answering the previous one (latest-only).
-3. The server asks Ollama `qwen3-vl:32b-instruct` (model selectable) and
-   stores the latest answer.
+3. The server asks the selected model and stores the latest answer.
+   Picker (same choices as Windows Quiz): `qwen3-vl:8b` (fast),
+   `qwen3-vl:32b` (accurate, slower), `qwen3-vl:30b-a3b-instruct`
+   (fast MoE), `qwen3-vl:32b-instruct` (faster) — all Ollama on master —
+   plus **ChatGPT (browser on master)**, which routes the frame through
+   a visible Edge profile on master (no API, no API charges; one-time
+   sign-in on master, see `server/README.md`).
 4. Tap **Answer window (PiP)** before switching to the question app; the
    answer floats in a small Picture-in-Picture window over it and updates
    as new answers arrive. Drag/pinch it like any PiP window.
