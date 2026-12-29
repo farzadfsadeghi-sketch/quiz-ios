@@ -24,10 +24,14 @@ struct ContentView: View {
     @State private var pip = AnswerPiP()
     @State private var poller: Timer?
 
-    private let models = [
-        "qwen3-vl:32b-instruct",
-        "qwen3-vl:30b-a3b-instruct",
-        "qwen3-vl:8b"
+    // Match the Windows Quiz Test menu exactly.
+    private let models: [(label: String, tag: String)] = [
+        ("8B (fast)", "qwen3-vl:8b"),
+        ("32B (accurate, slower)", "qwen3-vl:32b"),
+        ("30B-A3B (fast MoE)", "qwen3-vl:30b-a3b-instruct"),
+        ("32B Instruct (faster)", "qwen3-vl:32b-instruct"),
+        ("ChatGPT (API)", "chatgpt"),
+        ("Interview", "interview")
     ]
 
     var body: some View {
@@ -68,8 +72,8 @@ struct ContentView: View {
                         Text("Model")
                             .font(.subheadline.weight(.semibold))
                         Picker("Model", selection: $model) {
-                            ForEach(models, id: \.self) { option in
-                                Text(option).tag(option)
+                            ForEach(models, id: \.tag) { option in
+                                Text(option.label).tag(option.tag)
                             }
                         }
                         .pickerStyle(.menu)
