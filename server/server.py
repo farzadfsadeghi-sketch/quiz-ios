@@ -12,6 +12,8 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 HOST = os.environ.get("QUIZ_HOST", "127.0.0.1")
 PORT = int(os.environ.get("QUIZ_PORT", "8766"))
 MAX_FRAME = 8 * 1024 * 1024
+MODELS = {"qwen3-vl:8b", "qwen3-vl:32b", "qwen3-vl:30b-a3b-instruct",
+          "qwen3-vl:32b-instruct", "chatgpt", "interview"}
 
 PROMPT = (
     "This screenshot shows PMP exam-style practice question(s). Read the full "
@@ -44,6 +46,17 @@ def ask_ollama(jpeg: bytes, model: str) -> str:
         return json.loads(r.read())["response"].strip()
 
 
+def ask_model(jpeg: bytes, model: str) -> str:
+    if model not in MODELS:
+        raise ValueError("Unsupported model: " + model)
+    if model == "chatgpt":
+        from chatgpt_browser import ask_chatgpt
+        return ask_chatgpt(jpeg, PROMPT)
+    if model == "interview":
+        model = "qwen3-vl:32b-instruct"
+    return ask_ollama(jpeg, model)
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         data = json.dumps(obj).encode()
@@ -74,7 +87,10 @@ class Handler(BaseHTTPRequestHandler):
                     if "next_seconds" in cfg:
                         state["config"]["next_seconds"] = max(1.0, float(cfg["next_seconds"]))
                     if cfg.get("model"):
-                        state["config"]["model"] = str(cfg["model"])
+                        choice = str(cfg["model"])
+                        if choice not in MODELS:
+                            raise ValueError("Unsupported model: " + choice)
+                        state["config"]["model"] = choice
                 self._json(200, state["config"])
             except Exception as e:
                 self._json(400, {"error": str(e)})
@@ -88,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": "busy, frame dropped (latest-only)"}); return
         try:
             model = self.headers.get("X-Model") or state["config"]["model"]
-            answer = ask_ollama(jpeg, "qwen3-vl:32b-instruct" if model == "interview" else model)
+            answer = ask_model(jpeg, model)
             with lock:
                 state["latest"] = {"answer": answer,
                                     "seq": state["latest"]["seq"] + 1,

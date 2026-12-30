@@ -16,16 +16,3 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.farzad.quizios
       TARGETED_DEVICE_FAMILY: "1"
       SWIFT_VERSION: "5.9"
-    dependencies:
-      - target: BroadcastExtension
-        embed: true
-  BroadcastExtension:
-    type: app-extension
-    platform: iOS
-    sources: [BroadcastExtension, Shared]
-    info:
-      path: BroadcastExtension/Info.plist
-    settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.farzad.quizios.broadcast
-      TARGETED_DEVICE_FAMILY: "1"
-      SWIFT_VERSION: "5.9"

@@ -1,171 +1,213 @@
 import SwiftUI
-import ReplayKit
 import AVFoundation
 
-/// Apple's system broadcast control must remain tappable; a regular SwiftUI
-/// button cannot replace it.
-struct BroadcastPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let view = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
-        view.preferredExtension = QuizDefaults.broadcastBundleID
-        view.showsMicrophoneButton = false
-        return view
-    }
-
-    func updateUIView(_ view: RPSystemBroadcastPickerView, context: Context) {}
-}
-
+/// Landscape-first interface matching the hand-drawn Quiz control layout.
 struct ContentView: View {
     @AppStorage("serverURL") private var serverURL = QuizDefaults.serverURL
     @AppStorage("nextSeconds") private var nextSeconds = QuizDefaults.nextSeconds
     @AppStorage("model") private var model = QuizDefaults.model
-    @State private var answer = ""
+    @AppStorage("timeoutSeconds") private var timeoutSeconds = 180.0
+    @StateObject private var camera = CameraScanner()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var status = "Not started"
     @State private var pip = AnswerPiP()
-    @State private var poller: Timer?
+    @State private var advancedOpen = false
 
-    // Match the Windows Quiz Test menu exactly.
     private let models: [(label: String, tag: String)] = [
         ("8B (fast)", "qwen3-vl:8b"),
-        ("32B (accurate, slower)", "qwen3-vl:32b"),
-        ("30B-A3B (fast MoE)", "qwen3-vl:30b-a3b-instruct"),
-        ("32B Instruct (faster)", "qwen3-vl:32b-instruct"),
-        ("ChatGPT (browser, manual)", "chatgpt"),
+        ("32B (accurate)", "qwen3-vl:32b"),
+        ("30B-A3B (MoE)", "qwen3-vl:30b-a3b-instruct"),
+        ("32B Instruct", "qwen3-vl:32b-instruct"),
+        ("ChatGPT (Master)", "chatgpt"),
         ("Interview", "interview")
     ]
 
-    @Environment(\.openURL) private var openURL
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(spacing: 10) {
-                    Text("Quiz")
-                        .font(.largeTitle.bold())
-                        .frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            ScrollView(.vertical) {
+                HStack(alignment: .top, spacing: 16) {
+                    resultsPanel
+                        .frame(width: max(200, geometry.size.width * 0.44),
+                               alignment: .topLeading)
+                    controlPanel
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            syncCameraSettings()
+            camera.setLandscapeOrientation()
+            camera.start()
+        }
+        .onDisappear {
+            camera.stop()
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            camera.setLandscapeOrientation()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                syncCameraSettings()
+                camera.setLandscapeOrientation()
+                camera.start()
+            } else {
+                camera.stop()
+            }
+        }
+        .onChange(of: serverURL) { _ in syncCameraSettings() }
+        .onChange(of: nextSeconds) { _ in syncCameraSettings() }
+        .onChange(of: model) { _ in syncCameraSettings() }
+        .onChange(of: timeoutSeconds) { _ in syncCameraSettings() }
+        .onReceive(camera.$answerText) { newAnswer in
+            pip.answer = newAnswer
+        }
+    }
 
-                    Text(answer.isEmpty ? "—" : answer)
-                        .font(.system(size: 58, weight: .bold, design: .rounded))
-                        .minimumScaleFactor(0.35)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, minHeight: 72)
-                        .multilineTextAlignment(.center)
+    private var resultsPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Quiz")
+                .font(.system(size: 38, weight: .bold))
+                .lineLimit(1)
 
-                    Text(status)
-                        .font(.subheadline)
+            Rectangle()
+                .fill(Color.secondary.opacity(0.5))
+                .frame(height: 1)
+
+            Text(camera.answerText)
+                .font(.system(size: 52, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.4)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .accessibilityLabel("Quiz answer")
+
+            HStack(spacing: 6) {
+                Image(systemName: "camera")
+                Text("Live Camera")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(camera.isRunning ? Color.green : Color.gray)
+                    .frame(width: 8, height: 8)
+                Text(camera.isRunning ? "LIVE" : "OFF")
+                    .font(.caption.weight(.bold))
+            }
+
+            CameraPreview(session: camera.session)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel("Live landscape rear camera preview")
+
+            Text(camera.status.hasPrefix("Server") ? "Camera server error" : camera.status)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var controlPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                Text("Next (s):")
+                    .font(.headline)
+                Text("\(Int(nextSeconds))")
+                    .font(.title2.monospacedDigit().bold())
+                    .frame(minWidth: 28)
+                Spacer(minLength: 0)
+                Button {
+                    nextSeconds = max(1, nextSeconds - 1)
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 30, height: 36)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Decrease next seconds")
+
+                Button {
+                    nextSeconds = min(30, nextSeconds + 1)
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 30, height: 36)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Increase next seconds")
+            }
+
+            HStack(spacing: 8) {
+                Text("Model")
+                    .font(.headline)
+                Spacer(minLength: 4)
+                Picker("Model", selection: $model) {
+                    ForEach(models, id: \.tag) { option in
+                        Text(option.label).tag(option.tag)
+                    }
+                }
+                .pickerStyle(.menu)
+                .lineLimit(1)
+                .accessibilityLabel("Select model")
+            }
+
+            Button {
+                if camera.isRunning {
+                    camera.stop()
+                } else {
+                    camera.start()
+                }
+            } label: {
+                Label(camera.isRunning ? "Pause Camera" : "Start Camera",
+                      systemImage: camera.isRunning ? "pause.fill" : "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.bordered)
+
+            Button(action: saveConfig) {
+                Label("Save settings", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.bordered)
+
+            DisclosureGroup("Settings", isExpanded: $advancedOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Stepper(value: $timeoutSeconds, in: 10...300, step: 10) {
+                        Text("Timeout: \(Int(timeoutSeconds)) s")
+                    }
+                    .accessibilityLabel("Response timeout seconds")
+
+                    TextField("Server URL", text: $serverURL)
+                        .font(.caption.monospaced())
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Button("Answer window (PiP)", action: startPiP)
+                        .buttonStyle(.bordered)
+
+                    Text(status.hasPrefix("Server:") ?
+                         "Server error — check Master" : status)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
+                        .lineLimit(2)
                 }
                 .padding(.top, 8)
-
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Text("Next (s): \(Int(nextSeconds))")
-                            .font(.body.weight(.medium))
-                        Spacer(minLength: 12)
-                        Stepper("Next interval", value: $nextSeconds,
-                                in: 1...30, step: 1)
-                            .labelsHidden()
-                            .fixedSize()
-                    }
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("Model")
-                            .font(.subheadline.weight(.semibold))
-                        Picker("Model", selection: $model) {
-                            ForEach(models, id: \.tag) { option in
-                                Text(option.label).tag(option.tag)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("Server URL")
-                            .font(.subheadline.weight(.semibold))
-                        TextField("http://100.95.91.112:8766", text: $serverURL)
-                            .font(.system(.subheadline, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .keyboardType(.URL)
-                            .textContentType(.URL)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.done)
-                            .accessibilityLabel("Server URL")
-                    }
-                }
-                .padding(16)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Controls")
-                        .font(.headline)
-
-                    HStack(spacing: 14) {
-                        BroadcastPicker()
-                            .frame(width: 60, height: 60)
-                            .accessibilityLabel("Start screen broadcast")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Start broadcast")
-                                .font(.body.weight(.semibold))
-                            Text("Tap the icon to select Quiz Broadcast")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button(action: startPiP) {
-                        Label("Answer window (PiP)", systemImage: "pip")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    if model == "chatgpt" {
-                        Button {
-                            openURL(URL(string: "https://chatgpt.com")!)
-                        } label: {
-                            Label("Open ChatGPT in browser", systemImage: "safari")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Text("ChatGPT is not a local model. Use the browser manually; Quiz cannot automatically read ChatGPT answers without a separate integration.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Button(action: saveConfig) {
-                        Label("Save settings to server", systemImage: "square.and.arrow.up")
-                            .font(.body.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(16)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-
-                Text("1. Tap the broadcast icon, choose Quiz, and start broadcasting. 2. Tap Answer window. 3. Switch to the question app. The recording indicator stays visible while Quiz runs; stop recording using the indicator or Control Center.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: 600)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            .font(.caption)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .onAppear { startPolling() }
-        .onDisappear { poller?.invalidate() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func syncCameraSettings() {
+        camera.updateSettings(serverURL: serverURL, model: model, seconds: nextSeconds, timeout: timeoutSeconds)
     }
 
     private func startPiP() {
@@ -175,35 +217,12 @@ struct ContentView: View {
             .compactMap({ $0 as? UIWindowScene }).first?.windows.first {
             pip.setup(in: window)
         }
-        pip.answer = answer.isEmpty ? "Quiz" : answer
+        pip.answer = camera.answerText
         pip.start()
         status = "PiP started — switch to the question app"
     }
 
-    private func startPolling() {
-        poller?.invalidate()
-        poller = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            guard let url = URL(string: serverURL + "/latest") else { return }
-            URLSession.shared.dataTask(with: url) { data, _, _ in
-                guard let data,
-                      let latest = try? JSONDecoder().decode(LatestAnswer.self, from: data)
-                else { return }
-                DispatchQueue.main.async {
-                    if !latest.answer.isEmpty, latest.answer != answer {
-                        answer = latest.answer
-                        pip.answer = latest.answer
-                    }
-                    if !latest.error.isEmpty { status = "Server: \(latest.error)" }
-                }
-            }.resume()
-        }
-    }
-
     private func saveConfig() {
-        if model == "chatgpt" {
-            status = "ChatGPT browser mode: open it manually; local Quiz server remains unchanged."
-            return
-        }
         guard let url = URL(string: serverURL + "/config") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
